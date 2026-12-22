@@ -1,3 +1,4 @@
+import base64
 import re
 
 import flet as ft
@@ -17,6 +18,37 @@ def format_date(value: str) -> str:
         return value
     year, month, day = match.groups()
     return f"{year}/{month}/{day}"
+
+
+def concise_weather(weather: str) -> str:
+    if not isinstance(weather, str):
+        return "情報なし"
+    weather = re.sub(r"\s+", "", weather)
+    weather = weather.replace("くもり", "曇り")
+    return weather or "情報なし"
+
+
+def japan_map_svg() -> str:
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 500">
+      <rect width="520" height="500" fill="#F8FCFF" rx="24"/>
+      <g stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round">
+        <path d="M330 30 L392 52 L420 91 L390 119 L342 101 L315 70 Z" fill="#DDEDF8"/>
+        <path d="M342 101 L390 119 L375 156 L339 176 L315 149 Z" fill="#DDEFD9"/>
+        <path d="M339 176 L375 156 L367 218 L332 245 L303 219 L315 149 Z" fill="#FFE8C7"/>
+        <path d="M303 219 L332 245 L309 286 L273 270 L262 236 Z" fill="#F5DCEA"/>
+        <path d="M262 236 L273 270 L232 295 L210 264 L225 220 Z" fill="#E3E2F8"/>
+        <path d="M210 264 L232 295 L204 337 L165 317 L181 276 Z" fill="#FADDDD"/>
+        <path d="M165 317 L204 337 L157 356 L103 335 L123 300 Z" fill="#D8EDEF"/>
+        <path d="M204 337 L238 352 L215 381 L176 372 L157 356 Z" fill="#FFF0B8"/>
+        <path d="M123 300 L103 335 L70 361 L40 336 L75 292 Z" fill="#DDEFD9"/>
+        <path d="M40 336 L70 361 L55 401 L25 380 Z" fill="#DDEFD9"/>
+      </g>
+      <g fill="#FFFFFF" opacity=".55">
+        <circle cx="108" cy="225" r="7"/><circle cx="92" cy="208" r="5"/>
+        <circle cx="78" cy="445" r="5"/><circle cx="99" cy="456" r="4"/>
+      </g>
+    </svg>"""
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
 def main(page: ft.Page):
@@ -56,6 +88,21 @@ def main(page: ft.Page):
         spacing=16,
     )
 
+    regions = [
+        ("北海道", "016000", 350, 30, 104),
+        ("東北", "040000", 323, 145, 92),
+        ("関東", "130000", 330, 232, 92),
+        ("中部", "230000", 246, 250, 92),
+        ("北陸", "160000", 176, 205, 92),
+        ("近畿", "270000", 165, 292, 92),
+        ("中国", "330000", 73, 300, 92),
+        ("四国", "370000", 160, 350, 92),
+        ("九州", "400000", 18, 365, 92),
+        ("沖縄", "471000", 20, 405, 92),
+    ]
+    region_summaries = {}
+    map_region_controls = {}
+
     def show_message(text: str, color: str = "#6F7187"):
         forecast_area.controls = [
             ft.Container(
@@ -74,7 +121,191 @@ def main(page: ft.Page):
         ]
         page.update()
 
-    show_message("左のリストから地域を選んでください")
+    def region_button(region_name: str, office_code: str, left: int, top: int, width: int):
+        summary = region_summaries.get(office_code)
+        if summary is None:
+            weather_text = "読み込み中"
+            code = None
+        else:
+            weather_text, code = summary
+
+        icon = (
+            ft.Image(
+                src=ICON_URL.format(weather_code=code),
+                width=30,
+                height=24,
+                fit=ft.BoxFit.CONTAIN,
+                error_content=ft.Text("☁", size=18),
+            )
+            if code
+            else ft.Text("·", size=18, color="#A79AA6")
+        )
+
+        button = ft.Container(
+            left=left,
+            top=top,
+            width=width,
+            height=86,
+            border_radius=18,
+            bgcolor="#FFFFFF",
+            border=ft.Border.all(1, "#E9DEE2"),
+            padding=6,
+            shadow=ft.BoxShadow(
+                spread_radius=0,
+                blur_radius=12,
+                color="#DDBCB522",
+                offset=ft.Offset(0, 4),
+            ),
+            ink=True,
+            tooltip=f"{region_name}の予報を見る",
+            on_click=lambda e, code=office_code, name=region_name: load_forecast(code, name),
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            icon,
+                            ft.Text(region_name, size=11, weight=ft.FontWeight.BOLD, color="#625E72"),
+                        ],
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        spacing=2,
+                    ),
+                    ft.Text(
+                        weather_text,
+                        size=8,
+                        color="#8A8797",
+                        text_align=ft.TextAlign.CENTER,
+                        max_lines=3,
+                    ),
+                ],
+                spacing=0,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+        map_region_controls[office_code] = button
+        return button
+
+    def show_japan_map():
+        map_region_controls.clear()
+        region_controls = [
+            ft.Container(
+                width=520,
+                height=500,
+                content=ft.Image(
+                    src=japan_map_svg(),
+                    width=520,
+                    height=500,
+                    fit=ft.BoxFit.CONTAIN,
+                ),
+            )
+        ]
+        region_controls.extend(
+            region_button(region_name, office_code, left, top, width)
+            for region_name, office_code, left, top, width in regions
+        )
+
+        forecast_area.controls = [
+            ft.Column(
+                [
+                    ft.Text(
+                        "日本地図から地域をえらぶ",
+                        size=24,
+                        weight=ft.FontWeight.BOLD,
+                        color="#514E63",
+                    ),
+                    ft.Text(
+                        "地図の地域をタップすると、気象庁の予報を表示します",
+                        size=13,
+                        color="#9994A8",
+                    ),
+                ],
+                spacing=2,
+            ),
+            ft.Container(
+                alignment=ft.Alignment.CENTER,
+                content=ft.Container(
+                    width=520,
+                    height=500,
+                    border_radius=24,
+                    clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                    content=ft.Stack(
+                        controls=region_controls,
+                        width=520,
+                        height=500,
+                    ),
+                ),
+            ),
+        ]
+        page.update()
+
+    def fetch_region_summary(office_code: str):
+        try:
+            response = SESSION.get(
+                FORECAST_URL.format(code=office_code),
+                timeout=15,
+            )
+            response.raise_for_status()
+            forecast_data = response.json()
+            weather_series = next(
+                (
+                    series
+                    for series in forecast_data[0]["timeSeries"]
+                    if any("weathers" in area or "weatherCodes" in area for area in series.get("areas", []))
+                ),
+                None,
+            )
+            if weather_series is None:
+                return ("情報なし", None)
+            area = weather_series["areas"][0]
+            weathers = area.get("weathers", ["情報なし"])
+            weather = concise_weather(weathers[0])
+            codes = area.get("weatherCodes", [])
+            code = str(codes[0]) if codes else None
+            return (weather, code)
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+            return ("取得失敗", None)
+
+    def load_map_summaries():
+        for _, office_code, _, _, _ in regions:
+            region_summaries[office_code] = fetch_region_summary(office_code)
+        for office_code, summary in region_summaries.items():
+            button = map_region_controls.get(office_code)
+            if button is None:
+                continue
+            weather_text, code = summary
+            weather_icon = (
+                ft.Image(
+                    src=ICON_URL.format(weather_code=code),
+                    width=30,
+                    height=24,
+                    fit=ft.BoxFit.CONTAIN,
+                    error_content=ft.Text("☁", size=18),
+                )
+                if code
+                else ft.Text("·", size=18, color="#A79AA6")
+            )
+            region_name = next(name for name, code_value, _, _, _ in regions if code_value == office_code)
+            button.content = ft.Column(
+                [
+                    ft.Row(
+                        [
+                            weather_icon,
+                            ft.Text(region_name, size=11, weight=ft.FontWeight.BOLD, color="#625E72"),
+                        ],
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        spacing=2,
+                    ),
+                    ft.Text(
+                        weather_text,
+                        size=8,
+                        color="#8A8797",
+                        text_align=ft.TextAlign.CENTER,
+                        max_lines=3,
+                    ),
+                ],
+                spacing=0,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        page.update()
 
     def load_forecast(office_code: str, office_name: str):
         forecast_area.controls = [
@@ -128,6 +359,15 @@ def main(page: ft.Page):
             ft.Row(
                 [
                     ft.Container(
+                        content=ft.IconButton(
+                            ft.Icons.ARROW_BACK_ROUNDED,
+                            tooltip="地図にもどる",
+                            icon_color="#CFA0AD",
+                            on_click=lambda e: show_japan_map(),
+                        ),
+                        padding=ft.Padding.only(right=4),
+                    ),
+                    ft.Container(
                         width=54,
                         height=54,
                         border_radius=27,
@@ -173,6 +413,7 @@ def main(page: ft.Page):
                 date_value = time_defines[index] if index < len(time_defines) else f"日目 {index + 1}"
                 date_text = format_date(date_value)
                 code = weather_codes[index] if index < len(weather_codes) else None
+                weather_text = concise_weather(weather_text)
 
                 icon = (
                     ft.Image(
@@ -286,6 +527,7 @@ def main(page: ft.Page):
         ),
     )
 
+    show_japan_map()
     page.add(
         ft.Container(
             expand=True,
@@ -333,6 +575,7 @@ def main(page: ft.Page):
             ),
         )
     )
+    load_map_summaries()
 
 
 if __name__ == "__main__":
